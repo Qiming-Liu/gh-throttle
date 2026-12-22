@@ -1,0 +1,48 @@
+# GitHub is often short of macOS runners: a job that gets none within 15
+# minutes is dropped and its run fails. Rerun such runs, up to 5 attempts in
+# total. A run where any job failed for another reason is left alone.
+name: Throttle retry runners
+
+on:
+  workflow_run:
+    workflows:
+      - Unit and Integration Tests
+      - Lint
+      - Throttle upstream sync
+      - Throttle install test
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+
+jobs:
+  retry:
+    if: >-
+      github.repository == 'Qiming-Liu/gh-throttle' &&
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.run_attempt < 5
+    runs-on: ubuntu-latest
+    steps:
+      - name: Rerun jobs that got no runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          set -euo pipefail
+          # Dropped jobs are reported as cancelled, not failed.
+          jobs=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs?per_page=100" \
+            --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | .id')
+          if [ -z "$jobs" ]; then
+            echo "no failed jobs"
+            exit 0
+          fi
+          for job in $jobs; do
+            dropped=$(gh api "repos/$GITHUB_REPOSITORY/check-runs/$job/annotations" \
+              --jq 'any(.[]; .message | contains("was not acquired by Runner"))')
+            if [ "$dropped" != true ]; then
+              echo "job $job failed for another reason; not rerunning"
+              exit 0
+            fi
+          done
+          gh run rerun "$RUN_ID" -R "$GITHUB_REPOSITORY" --failed
