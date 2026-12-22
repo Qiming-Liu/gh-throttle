@@ -1,12 +1,13 @@
 # GitHub is often short of macOS runners: a job that gets none within 15
-# minutes is dropped and its run fails. Rerun such runs, up to 5 attempts in
-# total. A run where any job failed for another reason is left alone.
+# minutes is dropped and its run fails. Rerun such runs; from the 5th attempt
+# on our workflows skip their macOS jobs, so the run passes without them. A run
+# where any job failed for another reason is left alone.
 name: Throttle retry runners
 
 on:
   workflow_run:
     workflows:
-      - Unit and Integration Tests
+      - Throttle tests
       - Lint
       - Throttle upstream sync
       - Throttle install test
