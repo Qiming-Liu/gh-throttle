@@ -25,11 +25,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
+        os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest]
     runs-on: ${{ matrix.os }}
     env:
       GH_THROTTLE_VERSION: ${{ inputs.version }}
-    steps:
+    steps: &steps
       - name: Check out code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -58,3 +58,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'gh throttle --help failed' }
           $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
           if (($userPath -split ';')[0] -ne "$env:RUNNER_TEMP\gh-throttle\bin") { throw "not first on user PATH: $userPath" }
+
+  # Skipped after 3 reruns without a runner, see throttle-retry-runners.yml.
+  install-macos:
+    if: github.run_attempt <= 4
+    runs-on: macos-latest
+    env:
+      GH_THROTTLE_VERSION: ${{ inputs.version }}
+    steps: *steps

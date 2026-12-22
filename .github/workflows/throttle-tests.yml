@@ -1,0 +1,82 @@
+# Upstream's "Unit and Integration Tests" (go.yml), run on gh-throttle instead
+# of the trunk mirror. Keep the steps in line with go.yml.
+#
+# macOS has its own jobs because GitHub is often short of macOS runners:
+# throttle-retry-runners.yml reruns them, and after 3 reruns they are skipped.
+name: Throttle tests
+
+on:
+  push:
+    branches:
+      - gh-throttle
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps: &build-steps
+      - name: Check out code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: ./.github/actions/setup-go
+        with:
+          cache-key-prefix: go-race
+
+      - name: Download dependencies
+        run: go mod download
+
+      - name: Run unit and integration tests
+        run: go test -count=1 -race -tags=integration ./...
+
+      - name: Build
+        run: go build -v ./cmd/gh
+
+      - name: Build with debug overrides
+        if: runner.os == 'Linux'
+        run: go build -v -tags=ghdebug ./cmd/gh
+
+  build-macos:
+    if: github.run_attempt <= 4
+    runs-on: macos-latest
+    steps: *build-steps
+
+  integration-tests:
+    env:
+      GH_TOKEN: ${{ github.token }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps: &integration-steps
+      - name: Check out code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: ./.github/actions/setup-go
+        with:
+          cache-key-prefix: go
+
+      - name: Build executable
+        run: make
+
+      - name: Run attestation command set integration tests
+        shell: bash
+        env:
+          TEST_OS: ${{ matrix.os || 'macos-latest' }}
+        run: ./test/integration/attestation-cmd/run-all-tests.sh "$TEST_OS"
+
+  integration-tests-macos:
+    if: github.run_attempt <= 4
+    env:
+      GH_TOKEN: ${{ github.token }}
+    runs-on: macos-latest
+    steps: *integration-steps
