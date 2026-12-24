@@ -2,6 +2,7 @@
 # against a published release. Called by the upstream sync after each release,
 # and can be run by hand.
 name: Throttle install test
+run-name: ${{ inputs.macos && format('install on {0}', inputs.macos) || '' }}
 
 on:
   workflow_call:
@@ -16,12 +17,21 @@ on:
         description: Release to install, e.g. 2.106.0 (empty for the latest)
         type: string
         default: ""
+      macos:
+        description: macOS runner label; runs only the macOS job, see throttle-macos.yml
+        type: string
+        default: ""
+      sha:
+        description: Commit to take the install scripts from
+        type: string
+        default: ""
 
 permissions:
   contents: read
 
 jobs:
   install:
+    if: ${{ !inputs.macos }}
     strategy:
       fail-fast: false
       matrix:
@@ -32,6 +42,8 @@ jobs:
     steps: &steps
       - name: Check out code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha }}
 
       - name: install.sh
         if: runner.os != 'Windows'
@@ -59,10 +71,18 @@ jobs:
           $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
           if (($userPath -split ';')[0] -ne "$env:RUNNER_TEMP\gh-throttle\bin") { throw "not first on user PATH: $userPath" }
 
-  # Skipped after 3 reruns without a runner, see throttle-retry-runners.yml.
+  macos:
+    if: ${{ !inputs.macos }}
+    permissions:
+      actions: write
+    uses: ./.github/workflows/throttle-macos.yml
+    with:
+      workflow: throttle-install-test.yml
+      version: ${{ inputs.version }}
+
   install-macos:
-    if: github.run_attempt <= 4
-    runs-on: macos-latest
+    if: ${{ inputs.macos }}
+    runs-on: ${{ inputs.macos || 'macos-latest' }}
     env:
       GH_THROTTLE_VERSION: ${{ inputs.version }}
     steps: *steps
