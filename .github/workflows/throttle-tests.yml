@@ -1,21 +1,51 @@
 # Upstream's "Unit and Integration Tests" (go.yml), run on gh-throttle instead
 # of the trunk mirror. Keep the steps in line with go.yml.
 #
-# macOS has its own jobs because GitHub is often short of macOS runners:
-# throttle-retry-runners.yml reruns them, and after 3 reruns they are skipped.
+# GitHub is often short of macOS runners, so throttle-macos.yml starts the macOS
+# jobs in runs of their own (inputs macos, job and sha) and skips them if there
+# is no runner. Pull requests have no token for that and do not run on macOS.
 name: Throttle tests
+run-name: ${{ inputs.macos && format('{0} on {1}', inputs.job, inputs.macos) || '' }}
 
 on:
   push:
     branches:
       - gh-throttle
   pull_request:
+  workflow_dispatch:
+    inputs:
+      macos:
+        description: macOS runner label; runs only the macOS job below
+        type: string
+        default: ""
+      job:
+        description: build or integration-tests
+        type: string
+        default: ""
+      sha:
+        description: Commit to test
+        type: string
+        default: ""
 
 permissions:
   contents: read
 
 jobs:
+  macos:
+    if: github.event_name != 'pull_request' && !inputs.macos
+    permissions:
+      actions: write
+    strategy:
+      fail-fast: false
+      matrix:
+        job: [build, integration-tests]
+    uses: ./.github/workflows/throttle-macos.yml
+    with:
+      workflow: throttle-tests.yml
+      job: ${{ matrix.job }}
+
   build:
+    if: ${{ !inputs.macos }}
     strategy:
       fail-fast: false
       matrix:
@@ -24,6 +54,8 @@ jobs:
     steps: &build-steps
       - name: Check out code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha }}
 
       - name: Set up Go
         uses: ./.github/actions/setup-go
@@ -44,11 +76,12 @@ jobs:
         run: go build -v -tags=ghdebug ./cmd/gh
 
   build-macos:
-    if: github.run_attempt <= 4
-    runs-on: macos-latest
+    if: inputs.macos && inputs.job == 'build'
+    runs-on: ${{ inputs.macos || 'macos-latest' }}
     steps: *build-steps
 
   integration-tests:
+    if: ${{ !inputs.macos }}
     env:
       GH_TOKEN: ${{ github.token }}
     strategy:
@@ -59,6 +92,8 @@ jobs:
     steps: &integration-steps
       - name: Check out code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha }}
 
       - name: Set up Go
         uses: ./.github/actions/setup-go
@@ -71,12 +106,12 @@ jobs:
       - name: Run attestation command set integration tests
         shell: bash
         env:
-          TEST_OS: ${{ matrix.os || 'macos-latest' }}
+          TEST_OS: ${{ matrix.os || inputs.macos }}
         run: ./test/integration/attestation-cmd/run-all-tests.sh "$TEST_OS"
 
   integration-tests-macos:
-    if: github.run_attempt <= 4
+    if: inputs.macos && inputs.job == 'integration-tests'
     env:
       GH_TOKEN: ${{ github.token }}
-    runs-on: macos-latest
+    runs-on: ${{ inputs.macos || 'macos-latest' }}
     steps: *integration-steps

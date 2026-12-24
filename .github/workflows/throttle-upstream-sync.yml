@@ -55,7 +55,7 @@ jobs:
             case "$path" in
               .github/workflows/throttle-upstream-sync.yml | \
               .github/workflows/throttle-install-test.yml | \
-              .github/workflows/throttle-retry-runners.yml | \
+              .github/workflows/throttle-macos.yml | \
               .github/workflows/throttle-tests.yml | \
               .github/workflows/lint.yml) continue ;;
             esac

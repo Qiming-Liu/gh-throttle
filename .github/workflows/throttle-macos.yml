@@ -1,0 +1,77 @@
+# Runs one macOS job of another workflow without failing when GitHub has no
+# macOS runner to give: try ARM, then Intel, then skip. Only a macOS job that
+# got a runner and failed fails the caller.
+#
+# The job runs in a run of its own, started by github-actions, so that waiting
+# for a runner can be given up without touching the caller's other jobs.
+name: Throttle macOS
+
+on:
+  workflow_call:
+    inputs:
+      workflow:
+        description: Workflow file with the macOS job; takes inputs macos and sha
+        type: string
+        required: true
+      job:
+        description: Passed on as input job, if set
+        type: string
+        default: ""
+      version:
+        description: Passed on as input version, if set
+        type: string
+        default: ""
+
+permissions:
+  actions: write
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Run on macOS ARM, else Intel, else skip
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKFLOW: ${{ inputs.workflow }}
+          JOB: ${{ inputs.job }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY/actions"
+          for label in macos-latest macos-15-intel; do
+            run=$(jq -n --arg ref "$GITHUB_REF_NAME" --arg macos "$label" --arg sha "$GITHUB_SHA" \
+                --arg job "$JOB" --arg version "$VERSION" \
+                '{ref: $ref, return_run_details: true,
+                  inputs: ({macos: $macos, sha: $sha, job: $job, version: $version} | with_entries(select(.value != "")))}' |
+              gh api "$api/workflows/$WORKFLOW/dispatches" --input - --jq .workflow_run_id)
+            echo "$label: https://github.com/$GITHUB_REPOSITORY/actions/runs/$run"
+
+            # GitHub drops a job that gets no runner within 15 minutes and fails
+            # its run; cancel shortly before that.
+            deadline=$((SECONDS + 14 * 60))
+            cancelled=false
+            while :; do
+              sleep 30
+              # status, conclusion and runner of the one job that is not skipped
+              state=$(gh api "$api/runs/$run/jobs" --jq '
+                .jobs[] | select((.name | endswith("-macos")) and .conclusion != "skipped") |
+                "\(.status) \(.conclusion // "-") \(if (.runner_name // "") == "" then "none" else "runner" end)"') || continue
+              read -r status conclusion runner <<< "$state" || true
+              [ "$status" != completed ] || break
+              if [ "$runner" != runner ] && [ "$cancelled" = false ] && [ "$SECONDS" -ge "$deadline" ]; then
+                echo "$label: no runner, cancelling"
+                gh api -X POST "$api/runs/$run/cancel" --silent && cancelled=true
+              fi
+            done
+
+            if [ "$conclusion" = success ]; then
+              echo "$label: passed"
+              exit 0
+            fi
+            if [ "$runner" = runner ] && [ "$cancelled" = false ]; then
+              echo "::error::$label: $conclusion, see https://github.com/$GITHUB_REPOSITORY/actions/runs/$run"
+              exit 1
+            fi
+          done
+          echo "::notice::No macOS runner available, ARM or Intel; macOS was skipped."
